@@ -63,7 +63,7 @@ pipeline {
     }
 }
 
-// --- Helper Functions to prevent Jenkins "Method too large" error ---
+// --- Helper Functions to prevent Jenkins "Method too large" error  ---
 
 // Mirrors .github/workflows/maven.yml, which runs on both ubuntu and windows with Java 11, 17 and 21.
 // Windows cells only run when RUN_WINDOWS is selected.
