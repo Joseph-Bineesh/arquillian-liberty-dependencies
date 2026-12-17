@@ -83,16 +83,32 @@ def performBuild(javaVersion) {
         // Serializes build execution per Windows agent to prevent concurrent ~/.m2 snapshot
         // collisions and fixed port (9080/9443) conflicts between matrix cells.
         lock(resource: "liberty-server-ports-${env.NODE_NAME}") {
-            withArtifactory {
-                bat(label: "[${cell}] mvn clean install", script: 'mvn -V clean install -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
-                bat(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
-            }
-            
-            dir('gradle-tests') {
-                bat(label: "[${cell}] Gradle tests", script: 'gradlew.bat clean build -i -s')
+            // Kill Liberty servers left behind by earlier aborted/failed builds; they keep 9080/9443 bound.
+            killStaleLibertyServers(cell)
+            try {
+                withArtifactory {
+                    bat(label: "[${cell}] mvn clean install", script: 'mvn -V clean install -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
+                    bat(label: "[${cell}] mvn verify -Pit", script: 'mvn verify -Pit -U -ntp -s "%LT_ARTIFACTORY_SETTINGS_FILE%"')
+                }
+
+                dir('gradle-tests') {
+                    bat(label: "[${cell}] Gradle tests", script: 'gradlew.bat clean build -i -s')
+                }
+            } finally {
+                // Leave the ports free for the next cell/build even if tests failed or the build was aborted.
+                killStaleLibertyServers(cell)
             }
         }
     }
+}
+
+// Stops Liberty servers started by the Maven (LibertyProjectServer) and Gradle (ArquillianManagedServer)
+// tests, then logs anything still listening on the fixed test ports 9080/9443.
+def killStaleLibertyServers(String cell) {
+    bat(
+        label: "[${cell}] Kill stale Liberty servers",
+        script: '''@powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'java.exe' -and $_.CommandLine -match 'LibertyProjectServer|ArquillianManagedServer' } | ForEach-Object { Write-Host ('Killing stale Liberty process ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Seconds 2; Get-NetTCPConnection -LocalPort 9080,9443 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Port ' + $_.LocalPort + ' still in use by PID ' + $_.OwningProcess) }; exit 0"'''
+    )
 }
 
 def performPost(javaVersion) {
