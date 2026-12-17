@@ -103,11 +103,15 @@ def performBuild(javaVersion) {
 }
 
 // Stops Liberty servers started by the Maven (LibertyProjectServer) and Gradle (ArquillianManagedServer)
-// tests, then logs anything still listening on the fixed test ports 9080/9443.
+// tests, but only those whose command line points inside THIS build's workspace, so other jobs/workspaces
+// are never touched. The workspace path gets a trailing backslash so ...PR-2 does not also match ...PR-2@2,
+// and '/' in the command line is normalised to '\'.
+// [char]92 / [char]47 are backslash / slash (a literal backslash would be eaten by the Groovy string).
+// Then logs anything still listening on the fixed test ports 9080/9443.
 def killStaleLibertyServers(String cell) {
     bat(
         label: "[${cell}] Kill stale Liberty servers",
-        script: '''@powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'java.exe' -and $_.CommandLine -match 'LibertyProjectServer|ArquillianManagedServer' } | ForEach-Object { Write-Host ('Killing stale Liberty process ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Seconds 2; Get-NetTCPConnection -LocalPort 9080,9443 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Port ' + $_.LocalPort + ' still in use by PID ' + $_.OwningProcess) }; exit 0"'''
+        script: '''@powershell -NoProfile -Command "$ws = $env:WORKSPACE + [char]92; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'java.exe' -and $_.CommandLine -match 'LibertyProjectServer|ArquillianManagedServer' -and $_.CommandLine.Replace([char]47,[char]92).IndexOf($ws, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Write-Host ('Killing stale Liberty process ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Seconds 2; Get-NetTCPConnection -LocalPort 9080,9443 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Port ' + $_.LocalPort + ' still in use by PID ' + $_.OwningProcess) }; exit 0"'''
     )
 }
 
